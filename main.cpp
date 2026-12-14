@@ -7,7 +7,7 @@
 #include <vector>
 #include <string>
 #include <algorithm>
-#include <SDL2/SDL.h>
+#include <SDL3/SDL.h>
 #include <future>
 #include <thread>
 #include <chrono>
@@ -75,7 +75,6 @@ void drawTriangle(std::vector<uint32_t>& array, Triangle triangle, int width, in
     max_y = std::clamp(float(max_y), 0.0f, float(height - 1));
     min_y = std::clamp(float(min_y), 0.0f, float(height - 1));
 
-
     for (int y = min_y; y <= max_y; ++y) {
         for (int x = min_x; x <= max_x; ++x) {
             if (insideTriangle(triangle, {float(x + 0.5f), float(y + 0.5f)})) {
@@ -89,6 +88,22 @@ void drawTriangle(std::vector<uint32_t>& array, Triangle triangle, int width, in
     };
 }
 
+void FXAA(std::vector<uint32_t>& array, int width, int height) {
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            uint32_t p = array[y * width + x];
+            uint8_t r = (p >> 24) & 0xFF;
+            uint8_t g = (p >> 16) & 0xFF;
+            uint8_t b = (p >> 8)  & 0xFF;
+            uint8_t a = p & 0xFF;
+            int left = y * width + std::clamp(x - 1, 0, width - 1);
+            int right = y * width + std::clamp(x + 1, 0, width - 1);
+            array[left] = (r << 24) | (g << 16) | (b << 8) | a;
+            array[right] = (r << 24) | (g << 16) | (b << 8) | a;
+        };
+    };
+}
+
 int main() {
     const int width = 768, height = 512;
 
@@ -96,8 +111,9 @@ int main() {
 
     // 2. Initialize SDL, Window, Renderer, and Streaming Texture
     SDL_Init(SDL_INIT_VIDEO);
-    SDL_Window* window = SDL_CreateWindow("SDL2 1D Matrix", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, 0);
-    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    SDL_Window* window = SDL_CreateWindow("SDL2 1D Matrix", width, height, 0);
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
+    SDL_SetRenderVSync(renderer, 1);
     SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, width, height);
 
     Triangle triangleA = triangleToScreen({
@@ -116,7 +132,7 @@ int main() {
     SDL_Event event;
     while (running) {
         while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_QUIT) running = false;
+            if (event.type == SDL_EVENT_QUIT) running = false;
         }
 
         std::fill(buffer.begin(), buffer.end(), 0);
@@ -136,10 +152,12 @@ int main() {
             {triangleB.c.x + 1, triangleB.c.y + 2}
         };
 
+        FXAA(buffer, width, height);
+
         SDL_UpdateTexture(texture, nullptr, buffer.data(), width * sizeof(uint32_t));
 
         SDL_RenderClear(renderer);
-        SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+        SDL_RenderTexture(renderer, texture, nullptr, nullptr);
         SDL_RenderPresent(renderer);
     }
 
