@@ -106,7 +106,7 @@ void drawTriangle(std::vector<uint8_t>& array, Triangle triangle, int W, int H) 
     for (int y = min_y; y <= max_y; ++y) {
         for (int x = min_x; x <= max_x; ++x) {
             if (insideTriangle(triangle, {float(x + 0.5f), float(y + 0.5f)})) {
-                array[y * W + x] = 128;
+                array[y * W + x] = 255;
             };
         };
     };
