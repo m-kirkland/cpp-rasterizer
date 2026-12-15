@@ -3,16 +3,15 @@
 #include <sstream>
 #include <iostream>
 #include <fstream>
-#include <SDL2/SDL.h>
 
-struct float3 {
+struct Vector {
     float x, y, z;
 };
 
 // Highly inefficient and incomplete obj parser
-std::vector<float3> LoadObjFile(const std::string& objString) {
-    std::vector<float3> allPoints;
-    std::vector<float3> trianglePoints; // each set of 3 points is a triangle
+std::vector<Vector> LoadObjFile(const std::string& objString) {
+    std::vector<Vector> allPoints;
+    std::vector<Vector> trianglePoints; // each set of 3 points is a triangle
 
     std::istringstream stream(objString);
     std::string line;
@@ -57,9 +56,9 @@ int main() {
     std::stringstream buffer;
     buffer << file.rdbuf();   // read the whole file
 
-    std::vector<float3> points = LoadObjFile(buffer.str());
+    std::vector<Vector> points = LoadObjFile(buffer.str());
     std::cout << points.size() << " points\n";
-    for (const float3& p : points) {
+    for (const Vector& p : points) {
         std::cout << p.x << " " << p.y << " " << p.z << "\n";
     }
     return 0;

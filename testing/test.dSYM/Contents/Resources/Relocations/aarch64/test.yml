@@ -1,5 +1,5 @@
 ---
 triple:          'arm64-apple-darwin'
-binary-path:     '/Users/micha/cpp/cpp-rasterizer/testing/test'
+binary-path:     '/Users/micha/cpp/rasterizer/testing/test'
 relocations:     []
 ...
