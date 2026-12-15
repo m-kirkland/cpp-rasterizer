@@ -76,25 +76,6 @@ std::vector<Vertex> LoadObjFile(const std::string& objString) {
     return trianglePoints;
 }
 
-Point pointToScreen(Point point, int width, int height) {
-    point.x = std::clamp(point.x * width/2 + width/2, 0.0f, float(width - 1));
-    point.y = std::clamp(-point.y * height/2 + height/2, 0.0f, float(height - 1));
-    return point;
-}
-
-Line lineToScreen(Line line, int width, int height) {
-    line.a = pointToScreen(line.a, width, height);
-    line.b = pointToScreen(line.b, width, height);
-    return line;
-}
-
-Triangle triangleToScreen(Triangle triangle, int width, int height) {
-    triangle.a = pointToScreen(triangle.a, width, height);
-    triangle.b = pointToScreen(triangle.b, width, height);
-    triangle.c = pointToScreen(triangle.c, width, height);
-    return triangle;
-}
-
 Point vertexToScreen(Vertex vertex, Vertex camera_pos, int width, int height) {
     // Push the vertex forward in front of the camera so z > 0
     float x = vertex.x - camera_pos.x, y = vertex.y - camera_pos.y, z = vertex.z - camera_pos.z;
@@ -121,25 +102,31 @@ Triangle projectTriangle(Triangle3D tri, Vertex camera_pos, int width, int heigh
     };
 }
 
-bool pointOnRightSideOfLine(Point a, Point b, Point p) {
+bool insideTriangle(Triangle triangle, Point p) {
+    Point a = triangle.a;
+    Point b = triangle.b;
+    Point c = triangle.c;
+
     Point ap = {p.x - a.x, p.y - a.y};
     Point ab = {b.x - a.x, b.y - a.y};
     Point abperp = {ab.y, -ab.x};
+    float ab_dot = ap.x * abperp.x + ap.y * abperp.y;
 
-    float dot = ap.x * abperp.x + ap.y * abperp.y;
+    Point bp = {p.x - b.x, p.y - b.y};
+    Point bc = {c.x - b.x, c.y - b.y};
+    Point bcperp = {bc.y, -bc.x};
+    float bc_dot = bp.x * bcperp.x + bp.y * bcperp.y;
 
-    if (dot >= 0) {
+    Point cp = {p.x - c.x, p.y - c.y};
+    Point ca = {a.x - c.x, a.y - c.y};
+    Point caperp = {ca.y, -ca.x};
+    float ca_dot = cp.x * caperp.x + cp.y * caperp.y;
+
+    if (ab_dot >= 0 && bc_dot >= 0 && ca_dot >= 0) {
         return true;
     } else {
         return false;
     }
-}
-
-bool insideTriangle(Triangle triangle, Point p) {
-    bool right_of_a = pointOnRightSideOfLine(triangle.a, triangle.b, p);
-    bool right_of_b = pointOnRightSideOfLine(triangle.b, triangle.c, p);
-    bool right_of_c = pointOnRightSideOfLine(triangle.c, triangle.a, p);
-    return (right_of_a == right_of_b) && (right_of_b == right_of_c);
 }
 
 void drawTriangle(std::vector<uint32_t>& array, Triangle triangle, int width, int height, rgba rgba) {
@@ -162,6 +149,8 @@ void drawTriangle(std::vector<uint32_t>& array, Triangle triangle, int width, in
     }
 }
 
+// void transformVertex(Vertex vertex, )
+
 // void FXAA(std::vector<uint32_t>& array, int width, int height) {
 //     for (int y = 0; y < height; ++y) {
 //         for (int x = 0; x < width; ++x) {
@@ -180,7 +169,7 @@ void drawTriangle(std::vector<uint32_t>& array, Triangle triangle, int width, in
 
 int main() {
     const int width = 768, height = 512;
-    Vertex camera_pos = {0, 1, -3};
+    Vertex camera_pos = {0, 3, -5};
 
     std::vector<uint32_t> buffer(width * height);
 
@@ -191,7 +180,7 @@ int main() {
     SDL_SetRenderVSync(renderer, 1);
     SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, width, height);
 
-    std::ifstream file("models/skull.obj");
+    std::ifstream file("models/teapot.obj");
     if (!file) {
         std::cerr << "could not open .obj\n";
         return 1;
