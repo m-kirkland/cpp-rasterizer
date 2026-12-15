@@ -77,10 +77,8 @@ std::vector<Vertex> LoadObjFile(const std::string& objString) {
 }
 
 Point vertexToScreen(Vertex vertex, Vertex camera_pos, int width, int height) {
-    // Push the vertex forward in front of the camera so z > 0
     float x = vertex.x - camera_pos.x, y = vertex.y - camera_pos.y, z = vertex.z - camera_pos.z;
     
-    // Prevent division by zero or rendering behind the camera
     if (z <= 0.1f) z = 0.1f;
 
     float fovScale = 1.0f;
@@ -151,25 +149,40 @@ void drawTriangle(std::vector<uint32_t>& array, Triangle triangle, int width, in
 
 // void transformVertex(Vertex vertex, )
 
-// void FXAA(std::vector<uint32_t>& array, int width, int height) {
-//     for (int y = 0; y < height; ++y) {
-//         for (int x = 0; x < width; ++x) {
-//             uint32_t p = array[y * width + x];
-//             uint8_t r = (p >> 24) & 0xFF;
-//             uint8_t g = (p >> 16) & 0xFF;
-//             uint8_t b = (p >> 8)  & 0xFF;
-//             uint8_t a = p & 0xFF;
-//             int left = y * width + std::clamp(x - 1, 0, width - 1);
-//             int right = y * width + std::clamp(x + 1, 0, width - 1);
-//             array[left] = (r/2 << 24) | (g/2 << 16) | (b/2 << 8) | a;
-//             array[right] = (r/2 << 24) | (g/2 << 16) | (b/2 << 8) | a;
-//         }
-//     }
-// }
+void blur(std::vector<uint32_t>& array, int pass_size, int width, int height) {
+    std::vector<uint32_t> source = array;
+    
+    int pass_twidth = pass_size * 2 + 1;
+    int pass_tPixelCount = pass_twidth * pass_twidth;
+
+    for (int y = pass_size; y < height - pass_size; ++y) {
+        for (int x = pass_size; x < width - pass_size; ++x) {
+            uint32_t sum_r = 0, sum_g = 0, sum_b = 0, sum_a = 0;
+
+            for (int ky = -pass_size; ky <= pass_size; ++ky) {
+                for (int kx = -pass_size; kx <= pass_size; ++kx) {
+                    uint32_t pixel = source[(y + ky) * width + (x + kx)];
+
+                    sum_r += (pixel >> 24) & 0xFF;
+                    sum_g += (pixel >> 16) & 0xFF;
+                    sum_b += (pixel >> 8)  & 0xFF;
+                    sum_a += pixel & 0xFF;
+                }
+            }
+
+            uint32_t avg_r = sum_r / pass_tPixelCount;
+            uint32_t avg_g = sum_g / pass_tPixelCount;
+            uint32_t avg_b = sum_b / pass_tPixelCount;
+            uint32_t avg_a = sum_a / pass_tPixelCount;
+
+            array[y * width + x] = (avg_r << 24) | (avg_g << 16) | (avg_b << 8) | avg_a;
+        }
+    }
+}
 
 int main() {
-    const int width = 768, height = 512;
-    Vertex camera_pos = {0, 3, -5};
+    const int width = 768, height = 513;
+    Vertex camera_pos = {0, 0, -3};
 
     std::vector<uint32_t> buffer(width * height);
 
@@ -180,7 +193,7 @@ int main() {
     SDL_SetRenderVSync(renderer, 1);
     SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, width, height);
 
-    std::ifstream file("models/teapot.obj");
+    std::ifstream file("models/teapot.obj"); // cow, cube, pumpkin, skull, teapot, teddy
     if (!file) {
         std::cerr << "could not open .obj\n";
         return 1;
@@ -188,6 +201,9 @@ int main() {
     std::stringstream objbuffer;
     objbuffer << file.rdbuf();   // read the whole file
     std::vector<Vertex> points = LoadObjFile(objbuffer.str());
+
+    Uint64 last = SDL_GetPerformanceCounter();
+    Uint64 freq = SDL_GetPerformanceFrequency();
 
     bool running = true;
     SDL_Event event;
@@ -197,24 +213,30 @@ int main() {
         }
         std::fill(buffer.begin(), buffer.end(), 0);
 
+        Uint64 now = SDL_GetPerformanceCounter();
+        double delta = (double)(now - last) / (double)freq;
+        last = now;
+
+        float movement_speed = 1.0f;
+
         const bool* keyState = SDL_GetKeyboardState(NULL);
         if (keyState[SDL_SCANCODE_W]) {
-            camera_pos.z += 0.02f;
+            camera_pos.z += movement_speed * delta;
         }
         if (keyState[SDL_SCANCODE_A]) {
-            camera_pos.x -= 0.02f;
+            camera_pos.x -= movement_speed * delta;
         }
         if (keyState[SDL_SCANCODE_S]) {
-            camera_pos.z -= 0.02f;
+            camera_pos.z -= movement_speed * delta;
         }
         if (keyState[SDL_SCANCODE_D]) {
-            camera_pos.x += 0.02f;
+            camera_pos.x += movement_speed * delta;
         }
         if (keyState[SDL_SCANCODE_Q]) {
-            camera_pos.y += 0.02f;
+            camera_pos.y += movement_speed * delta;
         }
         if (keyState[SDL_SCANCODE_E]) {
-            camera_pos.y -= 0.02f;
+            camera_pos.y -= movement_speed * delta;
         }
 
         for (int i = 0; i < points.size(); i += 3) {
@@ -223,7 +245,7 @@ int main() {
             drawTriangle(buffer, projectTriangle(triangle, camera_pos, width, height), width, height, {i * 62 % 220, i * 30 % 170, i * 90 % 130, 255});
         }
 
-        // FXAA(buffer, width, height);
+        // blur(buffer, 1, width, height);
 
         SDL_UpdateTexture(texture, nullptr, buffer.data(), width * sizeof(uint32_t));
 
