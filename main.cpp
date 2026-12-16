@@ -12,6 +12,7 @@
 #include <thread>
 #include <chrono>
 #include <sstream>
+#include <glm/glm.hpp>
 
 struct Point {
     float x, y;
@@ -25,12 +26,12 @@ struct Triangle {
     Point a, b, c;
 };
 
-struct Vertex {
+struct Point3D {
     float x, y, z;
 };
 
 struct Triangle3D {
-    Vertex a, b, c;
+    Point3D a, b, c;
 };
 
 struct rgba {
@@ -38,9 +39,9 @@ struct rgba {
 };
 
 // Highly inefficient and incomplete obj parser
-std::vector<Vertex> LoadObjFile(const std::string& objString) {
-    std::vector<Vertex> allPoints;
-    std::vector<Vertex> trianglePoints; // each set of 3 points is a triangle
+std::vector<Point3D> LoadObjFile(const std::string& objString) {
+    std::vector<Point3D> allPoints;
+    std::vector<Point3D> trianglePoints; // each set of 3 points is a triangle
 
     std::istringstream stream(objString);
     std::string line;
@@ -76,23 +77,23 @@ std::vector<Vertex> LoadObjFile(const std::string& objString) {
     return trianglePoints;
 }
 
-Point vertexToScreen(Vertex vertex, Vertex camera_pos, int width, int height) {
+Point vertexToScreen(Point3D vertex, Point3D camera_pos, int width, int height) {
     float x = vertex.x - camera_pos.x, y = vertex.y - camera_pos.y, z = vertex.z - camera_pos.z;
     
-    if (z <= 0.1f) z = 0.1f;
+    if (z < 0.0f) z = 0.0f;
 
     float fovScale = 1.0f;
     float projectedX = (x / z) * fovScale;
     float projectedY = (y / z) * fovScale;
 
-    float screenHeight_world = 5.0f;
+    float screenHeight_world = 2.0f;
     float pixelsPerWorldUnit = height / screenHeight_world;
 
     Point pixelOffset = {projectedX * pixelsPerWorldUnit, projectedY * pixelsPerWorldUnit};
     return {width / 2 + pixelOffset.x, height / 2 - pixelOffset.y};
 }
 
-Triangle projectTriangle(Triangle3D tri, Vertex camera_pos, int width, int height) {
+Triangle projectTriangle(Triangle3D tri, Point3D camera_pos, int width, int height) {
     return {
         vertexToScreen(tri.a, camera_pos, width, height),
         vertexToScreen(tri.b, camera_pos, width, height),
@@ -147,60 +148,69 @@ void drawTriangle(std::vector<uint32_t>& array, Triangle triangle, int width, in
     }
 }
 
-// void transformVertex(Vertex vertex, )
+void yawTransform(Point3D& point, float yaw) {
+    glm::vec3 ihat = { std::cos(yaw), 0.0f, std::sin(yaw) };
+    glm::vec3 jhat = { 0.0f, 1.0f, 0.0f };
+    glm::vec3 khat = { -std::sin(yaw), 0.0f, std::cos(yaw) };
 
-void blur(std::vector<uint32_t>& array, int pass_size, int width, int height) {
-    std::vector<uint32_t> source = array;
+    glm::vec3 rotated = {ihat * static_cast<float>(point.x) + jhat * static_cast<float>(point.y) + khat * static_cast<float>(point.z)};
     
-    int pass_twidth = pass_size * 2 + 1;
-    int pass_tPixelCount = pass_twidth * pass_twidth;
+    point = {static_cast<float>(rotated.x), static_cast<float>(rotated.y), static_cast<float>(rotated.z)};
+}
 
-    for (int y = pass_size; y < height - pass_size; ++y) {
-        for (int x = pass_size; x < width - pass_size; ++x) {
-            uint32_t sum_r = 0, sum_g = 0, sum_b = 0, sum_a = 0;
+void blur(std::vector<uint32_t>& array, int pass_size, int iterations, int width, int height) {
+    for (int i = 0; i < iterations; ++i) {
+        std::vector<uint32_t> source = array;
+        
+        int pass_twidth = pass_size * 2 + 1;
+        int pass_tPixelCount = pass_twidth * pass_twidth;
 
-            for (int ky = -pass_size; ky <= pass_size; ++ky) {
-                for (int kx = -pass_size; kx <= pass_size; ++kx) {
-                    uint32_t pixel = source[(y + ky) * width + (x + kx)];
+        for (int y = pass_size; y < height - pass_size; ++y) {
+            for (int x = pass_size; x < width - pass_size; ++x) {
+                uint32_t sum_r = 0, sum_g = 0, sum_b = 0, sum_a = 0;
 
-                    sum_r += (pixel >> 24) & 0xFF;
-                    sum_g += (pixel >> 16) & 0xFF;
-                    sum_b += (pixel >> 8)  & 0xFF;
-                    sum_a += pixel & 0xFF;
+                for (int ky = -pass_size; ky <= pass_size; ++ky) {
+                    for (int kx = -pass_size; kx <= pass_size; ++kx) {
+                        uint32_t pixel = source[(y + ky) * width + (x + kx)];
+
+                        sum_r += (pixel >> 24) & 0xFF;
+                        sum_g += (pixel >> 16) & 0xFF;
+                        sum_b += (pixel >> 8)  & 0xFF;
+                        sum_a += pixel & 0xFF;
+                    }
                 }
+
+                uint32_t avg_r = sum_r / pass_tPixelCount;
+                uint32_t avg_g = sum_g / pass_tPixelCount;
+                uint32_t avg_b = sum_b / pass_tPixelCount;
+                uint32_t avg_a = sum_a / pass_tPixelCount;
+
+                array[y * width + x] = (avg_r << 24) | (avg_g << 16) | (avg_b << 8) | avg_a;
             }
-
-            uint32_t avg_r = sum_r / pass_tPixelCount;
-            uint32_t avg_g = sum_g / pass_tPixelCount;
-            uint32_t avg_b = sum_b / pass_tPixelCount;
-            uint32_t avg_a = sum_a / pass_tPixelCount;
-
-            array[y * width + x] = (avg_r << 24) | (avg_g << 16) | (avg_b << 8) | avg_a;
         }
     }
 }
 
 int main() {
-    const int width = 768, height = 513;
-    Vertex camera_pos = {0, 0, -3};
+    const int width = 1455, height = 836;
+    Point3D camera_pos = {0, 0, -3};
 
     std::vector<uint32_t> buffer(width * height);
 
-    // 2. Initialize SDL, Window, Renderer, and Streaming Texture
     SDL_Init(SDL_INIT_VIDEO);
     SDL_Window* window = SDL_CreateWindow("teapot of doom", width, height, 0);
     SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
     SDL_SetRenderVSync(renderer, 1);
     SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, width, height);
 
-    std::ifstream file("models/teapot.obj"); // cow, cube, pumpkin, skull, teapot, teddy
+    std::ifstream file("models/cow.obj"); // cow, cube, pumpkin, skull, teapot, teddy
     if (!file) {
         std::cerr << "could not open .obj\n";
         return 1;
     }
     std::stringstream objbuffer;
-    objbuffer << file.rdbuf();   // read the whole file
-    std::vector<Vertex> points = LoadObjFile(objbuffer.str());
+    objbuffer << file.rdbuf();
+    std::vector<Point3D> points = LoadObjFile(objbuffer.str());
 
     Uint64 last = SDL_GetPerformanceCounter();
     Uint64 freq = SDL_GetPerformanceFrequency();
@@ -217,7 +227,7 @@ int main() {
         double delta = (double)(now - last) / (double)freq;
         last = now;
 
-        float movement_speed = 1.0f;
+        float movement_speed = 2.0f;
 
         const bool* keyState = SDL_GetKeyboardState(NULL);
         if (keyState[SDL_SCANCODE_W]) {
@@ -232,10 +242,10 @@ int main() {
         if (keyState[SDL_SCANCODE_D]) {
             camera_pos.x += movement_speed * delta;
         }
-        if (keyState[SDL_SCANCODE_Q]) {
+        if (keyState[SDL_SCANCODE_R]) {
             camera_pos.y += movement_speed * delta;
         }
-        if (keyState[SDL_SCANCODE_E]) {
+        if (keyState[SDL_SCANCODE_F]) {
             camera_pos.y -= movement_speed * delta;
         }
 
@@ -245,7 +255,11 @@ int main() {
             drawTriangle(buffer, projectTriangle(triangle, camera_pos, width, height), width, height, {i * 62 % 220, i * 30 % 170, i * 90 % 130, 255});
         }
 
-        // blur(buffer, 1, width, height);
+        for (int i = 0; i < points.size(); ++i) {
+            yawTransform(points[i], 0.01f);
+        }
+
+        // blur(buffer, 8, 2, width, height);
 
         SDL_UpdateTexture(texture, nullptr, buffer.data(), width * sizeof(uint32_t));
 
@@ -254,7 +268,6 @@ int main() {
         SDL_RenderPresent(renderer);
     }
 
-    // 5. Cleanup
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
