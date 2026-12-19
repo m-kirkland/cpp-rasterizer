@@ -35,7 +35,12 @@ struct Triangle3D {
 };
 
 struct rgba {
-    int r, g, b, a;
+    uint8_t r, g, b, a;
+};
+
+struct camera {
+    Point3D pos;
+    float yaw, pitch, roll;
 };
 
 // Highly inefficient and incomplete obj parser
@@ -77,27 +82,37 @@ std::vector<Point3D> LoadObjFile(const std::string& objString) {
     return trianglePoints;
 }
 
-Point vertexToScreen(Point3D vertex, Point3D camera_pos, int width, int height) {
-    float x = vertex.x - camera_pos.x, y = vertex.y - camera_pos.y, z = vertex.z - camera_pos.z;
-    
-    if (z < 0.0f) z = 0.0f;
+Point vertexToScreen(Point3D vertex, camera camera, int width, int height) {
+    float x = vertex.x - camera.pos.x;
+    float y = vertex.y - camera.pos.y;
+    float z = vertex.z - camera.pos.z;
 
-    float fovScale = 1.0f;
-    float projectedX = (x / z) * fovScale;
-    float projectedY = (y / z) * fovScale;
+    float yaw = camera.yaw;
+    float pitch = camera.pitch;
 
-    float screenHeight_world = 2.0f;
-    float pixelsPerWorldUnit = height / screenHeight_world;
+    float cosY = std::cos(yaw), sinY = std::sin(yaw);
+    float rx = x * cosY - z * sinY;
+    float rz = x * sinY + z * cosY;
 
-    Point pixelOffset = {projectedX * pixelsPerWorldUnit, projectedY * pixelsPerWorldUnit};
-    return {width / 2 + pixelOffset.x, height / 2 - pixelOffset.y};
+    float cosP = std::cos(-pitch), sinP = std::sin(-pitch);
+    float ry = y * cosP - rz * sinP;
+    float final_z = y * sinP + rz * cosP;
+
+    if (final_z < 0.0f) final_z = 0.0f;
+
+    float pixelsPerWorldUnit = height / 2.0f;
+    return {
+        width / 2.0f + (rx / final_z) * pixelsPerWorldUnit,
+        height / 2.0f - (ry / final_z) * pixelsPerWorldUnit
+    };
 }
 
-Triangle projectTriangle(Triangle3D tri, Point3D camera_pos, int width, int height) {
+
+Triangle projectTriangle(Triangle3D tri, camera camera, int width, int height) {
     return {
-        vertexToScreen(tri.a, camera_pos, width, height),
-        vertexToScreen(tri.b, camera_pos, width, height),
-        vertexToScreen(tri.c, camera_pos, width, height)
+        vertexToScreen(tri.a, camera, width, height),
+        vertexToScreen(tri.b, camera, width, height),
+        vertexToScreen(tri.c, camera, width, height)
     };
 }
 
@@ -148,14 +163,14 @@ void drawTriangle(std::vector<uint32_t>& array, Triangle triangle, int width, in
     }
 }
 
-void yawTransform(Point3D& point, float yaw) {
+void yawTransform(Point3D& point, Point3D pivot, float yaw) {
     glm::vec3 ihat = { std::cos(yaw), 0.0f, std::sin(yaw) };
     glm::vec3 jhat = { 0.0f, 1.0f, 0.0f };
     glm::vec3 khat = { -std::sin(yaw), 0.0f, std::cos(yaw) };
 
-    glm::vec3 rotated = {ihat * static_cast<float>(point.x) + jhat * static_cast<float>(point.y) + khat * static_cast<float>(point.z)};
+    glm::vec3 rotated = {ihat * static_cast<float>(point.x - pivot.x) + jhat * static_cast<float>(point.y - pivot.y) + khat * static_cast<float>(point.z - pivot.z)};
     
-    point = {static_cast<float>(rotated.x), static_cast<float>(rotated.y), static_cast<float>(rotated.z)};
+    point = {static_cast<float>(rotated.x + pivot.x), static_cast<float>(rotated.y + pivot.y), static_cast<float>(rotated.z + pivot.z)};
 }
 
 void blur(std::vector<uint32_t>& array, int pass_size, int iterations, int width, int height) {
@@ -194,6 +209,9 @@ void blur(std::vector<uint32_t>& array, int pass_size, int iterations, int width
 int main() {
     const int width = 1455, height = 836;
     Point3D camera_pos = {0, 0, -3};
+    camera camera = {camera_pos, 0.0f, 0.0f, 0.0f};
+    float movement_speed = 2.0f;
+    float look_speed = 0.01f;
 
     std::vector<uint32_t> buffer(width * height);
 
@@ -203,7 +221,7 @@ int main() {
     SDL_SetRenderVSync(renderer, 1);
     SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STREAMING, width, height);
 
-    std::ifstream file("models/cow.obj"); // cow, cube, pumpkin, skull, teapot, teddy
+    std::ifstream file("models/teapot.obj"); // cow, cube, pumpkin, skull, teapot, teddy
     if (!file) {
         std::cerr << "could not open .obj\n";
         return 1;
@@ -218,8 +236,23 @@ int main() {
     bool running = true;
     SDL_Event event;
     while (running) {
+        float mouse_dx = 0.0f;
+        float mouse_dy = 0.0f;
+
+        SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_MODE_CENTER, "1");
+        SDL_SetWindowRelativeMouseMode(window, true);
+
         while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_EVENT_QUIT) running = false;
+            switch (event.type) {
+                case SDL_EVENT_MOUSE_MOTION:
+                    mouse_dx += event.motion.xrel;
+                    mouse_dy += event.motion.yrel;
+                    break;
+
+                case SDL_EVENT_QUIT:
+                    running = false;
+                    break;
+            }
         }
         std::fill(buffer.begin(), buffer.end(), 0);
 
@@ -227,39 +260,36 @@ int main() {
         double delta = (double)(now - last) / (double)freq;
         last = now;
 
-        float movement_speed = 2.0f;
+        camera.yaw += mouse_dx * look_speed;
+        camera.pitch += mouse_dy * look_speed;
+        
+        float forward_x = std::sin(camera.yaw);
+        float forward_z = std::cos(camera.yaw);
+        float right_x = std::cos(camera.yaw);
+        float right_z = -std::sin(camera.yaw);
 
+        float speed = movement_speed * delta;
         const bool* keyState = SDL_GetKeyboardState(NULL);
-        if (keyState[SDL_SCANCODE_W]) {
-            camera_pos.z += movement_speed * delta;
-        }
-        if (keyState[SDL_SCANCODE_A]) {
-            camera_pos.x -= movement_speed * delta;
-        }
-        if (keyState[SDL_SCANCODE_S]) {
-            camera_pos.z -= movement_speed * delta;
-        }
-        if (keyState[SDL_SCANCODE_D]) {
-            camera_pos.x += movement_speed * delta;
-        }
-        if (keyState[SDL_SCANCODE_R]) {
-            camera_pos.y += movement_speed * delta;
-        }
-        if (keyState[SDL_SCANCODE_F]) {
-            camera_pos.y -= movement_speed * delta;
-        }
+        if (keyState[SDL_SCANCODE_W]) { camera.pos.x += forward_x * speed; camera.pos.z += forward_z * speed; }
+        if (keyState[SDL_SCANCODE_S]) { camera.pos.x -= forward_x * speed; camera.pos.z -= forward_z * speed; }
+        if (keyState[SDL_SCANCODE_D]) { camera.pos.x += right_x * speed; camera.pos.z += right_z * speed; }
+        if (keyState[SDL_SCANCODE_A]) { camera.pos.x -= right_x * speed; camera.pos.z -= right_z * speed; }
+        if (keyState[SDL_SCANCODE_R]) { camera.pos.y += speed; }
+        if (keyState[SDL_SCANCODE_F]) { camera.pos.y -= speed; }
+        if (keyState[SDL_SCANCODE_ESCAPE]) { running = false; }
 
+        Point3D object_pos = {0, 0, 0};
         for (int i = 0; i < points.size(); i += 3) {
             Triangle3D triangle;
             triangle = {points[i], points[i+1], points[i+2]};
-            drawTriangle(buffer, projectTriangle(triangle, camera_pos, width, height), width, height, {i * 62 % 220, i * 30 % 170, i * 90 % 130, 255});
+            drawTriangle(buffer, projectTriangle(triangle, camera, width, height), width, height, {static_cast<uint8_t>(i * 62 % 220), static_cast<uint8_t>(i * 30 % 170), static_cast<uint8_t>(i * 90 % 130), 255});
         }
 
         for (int i = 0; i < points.size(); ++i) {
-            yawTransform(points[i], 0.01f);
+            yawTransform(points[i], object_pos, 0.01f);
         }
-
-        // blur(buffer, 8, 2, width, height);
+    
+        // blur(buffer, 2, 2, width, height);
 
         SDL_UpdateTexture(texture, nullptr, buffer.data(), width * sizeof(uint32_t));
 
@@ -267,6 +297,8 @@ int main() {
         SDL_RenderTexture(renderer, texture, nullptr, nullptr);
         SDL_RenderPresent(renderer);
     }
+
+    SDL_SetWindowRelativeMouseMode(window, false);
 
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);
